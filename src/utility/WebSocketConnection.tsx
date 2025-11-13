@@ -40,9 +40,9 @@ interface BidUserData {
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
 
-const API_ENDPOINT_WS = 'wss://caryanamindia.prodchunca.in.net/Aucbidding';
+const API_ENDPOINT_WS = 'ws://10.0.2.2:8086/Aucbidding';
 const API_ENDPOINT_HTTP =
-  'https://caryanamindia.prodchunca.in.net/biddingHTTP/liveCars';
+  'http://10.0.2.2:8086/biddingHTTP/liveCars';
 
 export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
   children,
@@ -96,7 +96,6 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
 
   // --- Fetch Live Cars via HTTP API ---
   const fetchLiveCarsViaHTTP = async () => {
-    console.log('🌐 Fetching live cars from API...');
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -106,7 +105,7 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
         headers['Authorization'] = `Bearer ${authTokenRef.current}`;
 
       const response = await fetch(API_ENDPOINT_HTTP, {method: 'GET', headers});
-      console.log(`📡 Live Cars API Response: ${response.status}`);
+      console.log(`📡 HTTP Response Status: ${response.status}`);
 
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
@@ -132,14 +131,18 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
           ...car,
         }));
         setLiveCars(transformedData);
-        console.log(`🚗 Live cars fetched: ${transformedData.length}`);
+        console.log('\n' + '🔥'.repeat(35));
+        console.log('✅ INITIAL CARS FETCHED FROM HTTP!');
+        console.log(`🚗 Total Cars: ${transformedData.length}`);
+        console.log(`📦 Cars: ${transformedData.map(c => `${c.make} ${c.model}`).join(', ')}`);
+        console.log('🔥'.repeat(35) + '\n');
       } else {
         console.warn('⚠️ Unexpected data format from live cars API');
       }
 
       return true;
     } catch (error) {
-      console.error('❌ Failed to fetch live cars:', error);
+      console.error('❌ Failed to fetch live cars from HTTP:', error);
       return false;
     }
   };
@@ -161,19 +164,32 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
     setConnectionError(null);
     isConnecting.current = true;
 
-    // Step 1: Fetch live cars via API first
+    console.log('\n' + '═'.repeat(70));
+    console.log('🚀 STARTING CONNECTION PROCESS');
+    console.log('═'.repeat(70));
+
+    // Step 1: Fetch initial cars via HTTP
+    console.log('📡 Step 1: Fetching INITIAL live cars from HTTP...');
+    console.log('🌐 HTTP URL: http://10.0.2.2:8086/biddingHTTP/liveCars');
     const success = await fetchLiveCarsViaHTTP();
 
-    // Step 2: Setup WebSocket for real-time updates if API call works
     if (success) {
+      // Step 2: Setup WebSocket for real-time updates
+      console.log('📡 Step 2: Setting up WebSocket for LIVE UPDATES...');
+      console.log('🌐 WebSocket URL: ws://10.0.2.2:8086/Aucbidding');
       setupWebSocketClient();
       setIsConnected(true);
       setIsAuthenticated(true);
       setConnectionStatus('connected');
       reconnectAttempts.current = 0;
       isConnecting.current = false;
-      console.log('✅ Connected via API & WebSocket');
+      console.log('═'.repeat(70));
+      console.log('✅ CONNECTION COMPLETE:');
+      console.log('   ✅ Initial cars loaded from HTTP');
+      console.log('   ✅ WebSocket connected for live updates');
+      console.log('═'.repeat(70) + '\n');
     } else {
+      console.log('❌ Failed to fetch initial cars from HTTP');
       setConnectionStatus('error');
       setConnectionError('Unable to fetch live cars');
       isConnecting.current = false;
@@ -212,13 +228,20 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
     });
 
     client.onConnect = () => {
-      console.log('✅ STOMP Connected');
+      console.log('✅ STOMP WebSocket Connected Successfully!');
+      console.log('🔔 Subscribing to /topic/liveCars...');
       setIsConnected(true);
 
       const liveCarsSub = client.subscribe(
         '/topic/liveCars',
         (message: IMessage) => {
           try {
+            console.log('\n' + '⚡'.repeat(35));
+            console.log('⚡ LIVE UPDATE FROM WEBSOCKET!');
+            console.log('📡 Source: ws://10.0.2.2:8086/Aucbidding');
+            console.log('📢 Topic: /topic/liveCars');
+            console.log('⏰ Time:', new Date().toLocaleTimeString());
+
             const carsData = JSON.parse(message.body);
             if (Array.isArray(carsData)) {
               const transformedData = carsData.map((car: any) => ({
@@ -232,9 +255,9 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
                 ...car,
               }));
               setLiveCars(transformedData);
-              console.log(
-                `🚗 Updated via WebSocket: ${transformedData.length} cars`,
-              );
+              console.log(`✅ Updated ${transformedData.length} cars via WebSocket`);
+              console.log(`🚗 Cars: ${transformedData.map(c => `${c.make} ${c.model}`).join(', ')}`);
+              console.log('⚡'.repeat(35) + '\n');
             }
           } catch (err) {
             console.error('❌ Error parsing /topic/liveCars message:', err);
@@ -243,6 +266,8 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       );
 
       subscriptions.current['/topic/liveCars'] = liveCarsSub;
+      console.log('✅ Successfully subscribed to /topic/liveCars');
+      console.log('⏳ Listening for real-time updates...');
     };
 
     client.onWebSocketClose = () => {
@@ -257,6 +282,7 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
   };
 
   const getLiveCars = () => {
+    console.log('🔄 Manual refresh requested - fetching cars from HTTP...');
     fetchLiveCarsViaHTTP();
   };
 
