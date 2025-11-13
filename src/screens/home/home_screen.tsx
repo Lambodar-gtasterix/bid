@@ -226,6 +226,9 @@ const HomeScreen: React.FC = () => {
     if (liveCars.length > 0) {
       console.log('✅ Setting filteredLiveCars immediately to show cars');
       setFilteredLiveCars(liveCars);
+    } else if (liveCars.length === 0) {
+      console.log('⚠️ No cars from WebSocket, clearing filteredLiveCars');
+      setFilteredLiveCars([]);
     }
   }, [liveCars]);
 
@@ -280,12 +283,17 @@ const HomeScreen: React.FC = () => {
       console.log('⚠️ No carAuctionTimes, skipping filtering');
       return;
     }
+
+    // Clear existing interval
     if (countdownInterval.current) clearInterval(countdownInterval.current);
-    countdownInterval.current = setInterval(() => {
+
+    // Function to filter and update cars
+    const filterAndUpdateCars = () => {
       const now = Date.now();
       const newTimers: {[key: string]: string} = {};
       const activeCars: Car[] = [];
       const expiredCarIds: string[] = [];
+
       liveCars.forEach(car => {
         if (!car.id) {
           console.log('⚠️ Car has no id, skipping:', car);
@@ -300,7 +308,6 @@ const HomeScreen: React.FC = () => {
           return;
         }
         const remainingMs = auctionTime.end - now;
-        console.log(`🔍 Car ${car.id} - remainingMs: ${remainingMs}, end: ${auctionTime.end}, now: ${now}`);
         if (remainingMs > 0) {
           newTimers[car.id] = formatCountdown(remainingMs);
           activeCars.push(car);
@@ -309,10 +316,13 @@ const HomeScreen: React.FC = () => {
           expiredCarIds.push(car.id);
         }
       });
+
       console.log('🔍 Active cars count:', activeCars.length);
       console.log('🔍 Expired cars:', expiredCarIds);
+
       setCountdownTimers(newTimers);
       setFilteredLiveCars(activeCars);
+
       if (expiredCarIds.length > 0) {
         setCarAuctionTimes(prev => {
           const updated = {...prev};
@@ -320,7 +330,15 @@ const HomeScreen: React.FC = () => {
           return updated;
         });
       }
-    }, 1000);
+    };
+
+    // Run immediately to show cars without waiting for interval
+    console.log('✅ Running filter immediately to display cars');
+    filterAndUpdateCars();
+
+    // Then set up interval for countdown updates
+    countdownInterval.current = setInterval(filterAndUpdateCars, 1000);
+
     return () => {
       if (countdownInterval.current) clearInterval(countdownInterval.current);
     };

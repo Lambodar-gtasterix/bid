@@ -40,7 +40,10 @@ interface BidUserData {
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
 
-const API_ENDPOINT_WS = 'ws://10.0.2.2:8086/Aucbidding';
+// Use raw WebSocket endpoint (backend supports both SockJS and raw WebSocket)
+// Raw WebSocket: /Aucbidding/websocket
+// SockJS: /Aucbidding (for browser-based clients)
+const API_ENDPOINT_WS = 'ws://10.0.2.2:8086/Aucbidding/websocket';
 const API_ENDPOINT_HTTP =
   'http://10.0.2.2:8086/biddingHTTP/liveCars';
 
@@ -112,9 +115,14 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       }
 
       const carsData = await response.json();
+      console.log('📦 HTTP Response data sample:', JSON.stringify(carsData).substring(0, 200) + '...');
+
       if (Array.isArray(carsData)) {
+        // Transform BidCarsDTO to UI format (same as WebSocket)
         const transformedData = carsData.map((car: any) => ({
-          id: car.id || car.carId || car.bidCarId || String(Math.random()),
+          id: car.bidCarId || car.id || String(Math.random()),
+          bidCarId: car.bidCarId,
+          beadingCarId: car.beadingCarId,
           imageUrl: car.imageUrl || car.image || car.carImage,
           isScrap: car.isScrap || car.scrap || false,
           city: car.city || car.location || 'Unknown',
@@ -127,17 +135,21 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
           owner: car.owner || car.ownerType || '1st Owner',
           fuelType: car.fuelType || car.fuel || 'Petrol',
           remainingTime: car.remainingTime || car.timeLeft || '01:30:00',
-          currentBid: car.currentBid || car.highestBid || car.startingBid || 0,
+          currentBid: car.currentBid || car.basePrice || car.highestBid || car.startingBid || 0,
+          createdAt: car.createdAt,
+          closingTime: car.closingTime,
+          auctionStartTime: car.createdAt || car.auctionStartTime,
+          auctionEndTime: car.closingTime || car.auctionEndTime,
           ...car,
         }));
         setLiveCars(transformedData);
         console.log('\n' + '🔥'.repeat(35));
         console.log('✅ INITIAL CARS FETCHED FROM HTTP!');
         console.log(`🚗 Total Cars: ${transformedData.length}`);
-        console.log(`📦 Cars: ${transformedData.map(c => `${c.make} ${c.model}`).join(', ')}`);
+        console.log(`📦 Sample: ${transformedData.slice(0, 2).map(c => `${c.make} ${c.model} (bidCarId:${c.bidCarId})`).join(', ')}`);
         console.log('🔥'.repeat(35) + '\n');
       } else {
-        console.warn('⚠️ Unexpected data format from live cars API');
+        console.warn('⚠️ Unexpected data format from live cars API - expected array, got:', typeof carsData);
       }
 
       return true;
@@ -165,36 +177,33 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
     isConnecting.current = true;
 
     console.log('\n' + '═'.repeat(70));
-    console.log('🚀 STARTING CONNECTION PROCESS');
+    console.log('🚀 STEP 1: Pre-populate via HTTP (as per backend recommendation)');
+    console.log('📡 Fetching from:', API_ENDPOINT_HTTP);
     console.log('═'.repeat(70));
 
-    // Step 1: Fetch initial cars via HTTP
-    console.log('📡 Step 1: Fetching INITIAL live cars from HTTP...');
-    console.log('🌐 HTTP URL: http://10.0.2.2:8086/biddingHTTP/liveCars');
-    const success = await fetchLiveCarsViaHTTP();
-
-    if (success) {
-      // Step 2: Setup WebSocket for real-time updates
-      console.log('📡 Step 2: Setting up WebSocket for LIVE UPDATES...');
-      console.log('🌐 WebSocket URL: ws://10.0.2.2:8086/Aucbidding');
-      setupWebSocketClient();
-      setIsConnected(true);
-      setIsAuthenticated(true);
-      setConnectionStatus('connected');
-      reconnectAttempts.current = 0;
-      isConnecting.current = false;
-      console.log('═'.repeat(70));
-      console.log('✅ CONNECTION COMPLETE:');
-      console.log('   ✅ Initial cars loaded from HTTP');
-      console.log('   ✅ WebSocket connected for live updates');
-      console.log('═'.repeat(70) + '\n');
+    // STEP 1: Pre-populate grid with HTTP data (backend recommendation)
+    const httpSuccess = await fetchLiveCarsViaHTTP();
+    if (httpSuccess) {
+      console.log('✅ HTTP pre-population successful');
     } else {
-      console.log('❌ Failed to fetch initial cars from HTTP');
-      setConnectionStatus('error');
-      setConnectionError('Unable to fetch live cars');
-      isConnecting.current = false;
-      handleReconnect();
+      console.log('⚠️ HTTP pre-population failed, continuing with WebSocket...');
     }
+
+    console.log('\n' + '═'.repeat(70));
+    console.log('🚀 STEP 2: CONNECTING TO WEBSOCKET');
+    console.log('🌐 WebSocket URL:', API_ENDPOINT_WS);
+    console.log('📢 Will subscribe to: /topic/liveCars');
+    console.log('📤 Will request from: /app/liveCars');
+    console.log('═'.repeat(70));
+
+    // STEP 2: Setup WebSocket for real-time updates
+    setupWebSocketClient();
+
+    // Connection status will be set in onConnect callback
+    isConnecting.current = false;
+
+    console.log('⏳ Waiting for WebSocket to connect...');
+    console.log('═'.repeat(70) + '\n');
   };
 
   const handleReconnect = () => {
@@ -218,19 +227,74 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
   const setupWebSocketClient = () => {
     if (stompClientRef.current && stompClientRef.current.connected) return;
 
+    console.log('🔧 Creating WebSocket client...');
+    console.log('   URL:', API_ENDPOINT_WS);
+    console.log('   Auth Token:', authTokenRef.current ? 'Present ✅' : 'Missing ❌');
+
     const client = new Client({
       brokerURL: API_ENDPOINT_WS,
-      connectHeaders: {Authorization: `Bearer ${authTokenRef.current}`},
-      debug: msg => console.log('[STOMP DEBUG]', msg),
+      connectHeaders: {
+        Authorization: `Bearer ${authTokenRef.current}`,
+      },
+      debug: (msg) => {
+        console.log('[STOMP DEBUG]', msg);
+      },
       reconnectDelay: 5000,
       heartbeatIncoming: 4000,
       heartbeatOutgoing: 4000,
+
+      // Error handlers
+      onStompError: (frame) => {
+        console.error('\n' + '❌'.repeat(35));
+        console.error('❌ STOMP ERROR OCCURRED!');
+        console.error('Error:', frame.headers['message']);
+        console.error('Details:', frame.body);
+        console.error('❌'.repeat(35) + '\n');
+        setConnectionStatus('error');
+        setConnectionError('STOMP connection failed: ' + frame.headers['message']);
+        setIsConnected(false);
+      },
+
+      onWebSocketError: (event) => {
+        console.error('\n' + '❌'.repeat(35));
+        console.error('❌ WEBSOCKET ERROR OCCURRED!');
+        console.error('Event:', event);
+        console.error('❌'.repeat(35) + '\n');
+        setConnectionStatus('error');
+        setConnectionError('WebSocket connection error');
+        setIsConnected(false);
+      },
+
+      onWebSocketClose: (event) => {
+        console.warn('\n' + '⚠️'.repeat(35));
+        console.warn('⚠️ WebSocket CLOSED!');
+        console.warn('Code:', event.code);
+        console.warn('Reason:', event.reason);
+        console.warn('Was Clean:', event.wasClean);
+        console.warn('⚠️'.repeat(35) + '\n');
+        setConnectionStatus('disconnected');
+        setIsConnected(false);
+        handleReconnect();
+      },
     });
 
     client.onConnect = () => {
+      console.log('\n' + '═'.repeat(70));
       console.log('✅ STOMP WebSocket Connected Successfully!');
-      console.log('🔔 Subscribing to /topic/liveCars...');
+      console.log('🌐 Connected to:', API_ENDPOINT_WS);
+      console.log('═'.repeat(70));
+
+      // Clear connection timeout since we're connected
+      clearConnectionTimeout();
+
+      // Set connection status
       setIsConnected(true);
+      setIsAuthenticated(true);
+      setConnectionStatus('connected');
+      setConnectionError(null);
+      reconnectAttempts.current = 0;
+
+      console.log('🔔 Subscribing to /topic/liveCars...');
 
       const liveCarsSub = client.subscribe(
         '/topic/liveCars',
@@ -238,43 +302,104 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
           try {
             console.log('\n' + '⚡'.repeat(35));
             console.log('⚡ LIVE UPDATE FROM WEBSOCKET!');
-            console.log('📡 Source: ws://10.0.2.2:8086/Aucbidding');
+            console.log('📡 Source:', API_ENDPOINT_WS);
             console.log('📢 Topic: /topic/liveCars');
             console.log('⏰ Time:', new Date().toLocaleTimeString());
 
             const carsData = JSON.parse(message.body);
+            console.log('📦 Raw data received:', JSON.stringify(carsData).substring(0, 200) + '...');
+
             if (Array.isArray(carsData)) {
-              const transformedData = carsData.map((car: any) => ({
-                id:
-                  car.id || car.carId || car.bidCarId || String(Math.random()),
-                imageUrl: car.imageUrl || car.image || car.carImage,
-                city: car.city || 'Unknown',
-                make: car.make || 'Car',
-                model: car.model || 'Model',
-                currentBid: car.currentBid || 0,
-                ...car,
-              }));
+              // Transform BidCarsDTO to UI format
+              // BidCarsDTO fields: bidCarId, beadingCarId, createdAt, closingTime, basePrice, userId
+              const transformedData = carsData.map((car: any) => {
+                console.log('🔍 Processing car from WebSocket:', {
+                  bidCarId: car.bidCarId,
+                  beadingCarId: car.beadingCarId,
+                  basePrice: car.basePrice,
+                  closingTime: car.closingTime,
+                });
+                return {
+                  id: car.bidCarId || car.id || String(Math.random()),
+                  bidCarId: car.bidCarId,
+                  beadingCarId: car.beadingCarId,
+                  imageUrl: car.imageUrl || car.image || car.carImage,
+                  isScrap: car.isScrap || car.scrap || false,
+                  city: car.city || car.location || 'Unknown',
+                  rtoCode: car.rtoCode || car.rto || 'N/A',
+                  make: car.make || car.brand || car.manufacturer || 'Car',
+                  model: car.model || car.modelName || 'Model',
+                  variant: car.variant || car.variantName || 'Variant',
+                  engine: car.engine || car.engineCapacity || '1.0L',
+                  kmsDriven: car.kmsDriven || car.kilometers || car.mileage || 0,
+                  owner: car.owner || car.ownerType || '1st Owner',
+                  fuelType: car.fuelType || car.fuel || 'Petrol',
+                  remainingTime: car.remainingTime || car.timeLeft || '01:30:00',
+                  currentBid: car.currentBid || car.basePrice || car.highestBid || car.startingBid || 0,
+                  createdAt: car.createdAt,
+                  closingTime: car.closingTime,
+                  auctionStartTime: car.createdAt || car.auctionStartTime,
+                  auctionEndTime: car.closingTime || car.auctionEndTime,
+                  ...car,
+                };
+              });
               setLiveCars(transformedData);
-              console.log(`✅ Updated ${transformedData.length} cars via WebSocket`);
-              console.log(`🚗 Cars: ${transformedData.map(c => `${c.make} ${c.model}`).join(', ')}`);
+              console.log(`✅ LIVE CARS RECEIVED FROM WEBSOCKET!`);
+              console.log(`🚗 Total Cars: ${transformedData.length}`);
+              console.log(`📦 Sample car IDs: ${transformedData.slice(0, 3).map(c => `bidCarId:${c.bidCarId}, beadingCarId:${c.beadingCarId}`).join(' | ')}`);
               console.log('⚡'.repeat(35) + '\n');
+            } else {
+              console.warn('⚠️ Received non-array data from /topic/liveCars:', typeof carsData);
             }
           } catch (err) {
             console.error('❌ Error parsing /topic/liveCars message:', err);
+            console.error('❌ Message body:', message.body.substring(0, 500));
           }
         },
       );
 
       subscriptions.current['/topic/liveCars'] = liveCarsSub;
       console.log('✅ Successfully subscribed to /topic/liveCars');
-      console.log('⏳ Listening for real-time updates...');
+      console.log('📋 Subscription ID:', liveCarsSub.id);
+
+      // Request initial live cars from backend
+      console.log('═'.repeat(70));
+      console.log('📤 Requesting live cars from backend...');
+      console.log('🎯 Sending message to: /app/liveCars');
+
+      try {
+        client.publish({
+          destination: '/app/liveCars',
+          body: JSON.stringify({}),
+        });
+        console.log('✅ Request sent successfully!');
+        console.log('⏳ Waiting for backend to respond with live cars...');
+        console.log('═'.repeat(70) + '\n');
+      } catch (err) {
+        console.error('❌ Failed to request live cars:', err);
+        console.log('═'.repeat(70) + '\n');
+      }
     };
 
-    client.onWebSocketClose = () => {
-      console.warn('⚠️ WebSocket closed');
-      setConnectionStatus('disconnected');
-      handleReconnect();
-    };
+    console.log('🚀 Activating WebSocket client...');
+
+    // Add connection timeout
+    connectionTimeoutRef.current = setTimeout(() => {
+      if (!client.connected) {
+        console.error('\n' + '❌'.repeat(35));
+        console.error('❌ CONNECTION TIMEOUT!');
+        console.error('WebSocket failed to connect within 10 seconds');
+        console.error('Possible issues:');
+        console.error('  1. Backend WebSocket endpoint not running');
+        console.error('  2. Wrong URL - should be: ws://IP:PORT/Aucbidding/websocket');
+        console.error('  3. Firewall/network blocking connection');
+        console.error('  4. Backend requires different authentication');
+        console.error('❌'.repeat(35) + '\n');
+        setConnectionStatus('error');
+        setConnectionError('Connection timeout - WebSocket failed to connect');
+        setIsConnected(false);
+      }
+    }, 10000);
 
     client.activate();
     stompClientRef.current = client;
@@ -282,8 +407,22 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
   };
 
   const getLiveCars = () => {
-    console.log('🔄 Manual refresh requested - fetching cars from HTTP...');
-    fetchLiveCarsViaHTTP();
+    console.log('🔄 Manual refresh requested');
+
+    if (stompClientRef.current?.connected) {
+      try {
+        console.log('📤 Sending request to /app/liveCars...');
+        stompClientRef.current.publish({
+          destination: '/app/liveCars',
+          body: JSON.stringify({}),
+        });
+        console.log('✅ Request sent - waiting for backend response on /topic/liveCars');
+      } catch (err) {
+        console.error('❌ Failed to send request:', err);
+      }
+    } else {
+      console.log('⚠️  WebSocket not connected');
+    }
   };
 
   const placeBid = (userData: BidUserData): Promise<any> => {
